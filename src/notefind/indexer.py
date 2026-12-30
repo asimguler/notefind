@@ -86,4 +86,4 @@ class SearchEngine:
         min_score: float = 0.0,
     ) -> list[SearchResult]:
         vector = self.embedder.embed_query(query)
-        return self.store.search(vector, top_k, file_types, min_score)
+        return self.store.search(vector, top_k, file_types, min_score, query_text=query)

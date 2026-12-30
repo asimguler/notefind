@@ -1,9 +1,30 @@
+import re
 import sqlite3
 from pathlib import Path
 
 import numpy as np
 
 from .models import SearchResult, StoreStats, TextChunk
+
+_TOKEN = re.compile(r"[^\W_]+")
+_COMMON_WORDS = {
+    "the",
+    "and",
+    "for",
+    "how",
+    "what",
+    "with",
+    "bir",
+    "için",
+    "nasıl",
+    "nedir",
+}
+
+
+def _terms(text: str) -> set[str]:
+    # Casefolding capital dotted I introduces a combining dot.
+    words = _TOKEN.findall(text.casefold().replace("i\u0307", "i"))
+    return {word for word in words if len(word) >= 3 and word not in _COMMON_WORDS}
 
 
 class VectorStore:
@@ -106,6 +127,8 @@ class VectorStore:
         top_k: int = 5,
         file_types: list[str] | None = None,
         min_score: float = 0.0,
+        *,
+        query_text: str = "",
     ) -> list[SearchResult]:
         if top_k <= 0 or file_types == []:
             return []
@@ -125,6 +148,16 @@ class VectorStore:
             return []
         matrix = np.frombuffer(b"".join(row[4] for row in rows), dtype=np.float32)
         scores = matrix.reshape(len(rows), -1) @ (query / norm)
+        np.clip(scores, -1, 1, out=scores)
+        terms = _terms(query_text)
+        if terms:
+            coverage = np.fromiter(
+                (len(terms & _terms(row[3])) / len(terms) for row in rows),
+                dtype=np.float32,
+                count=len(rows),
+            )
+            # Limit the lift for weak semantic matches and taper it near 1.
+            scores += coverage * np.minimum(0.12, 0.6 * (1 - scores))
         matches = np.flatnonzero(scores >= min_score)
         ranked = matches[np.argsort(-scores[matches], kind="stable")[:top_k]]
         return [SearchResult(*rows[i][:4], float(scores[i])) for i in ranked]

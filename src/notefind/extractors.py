@@ -12,11 +12,42 @@ from pptx.shapes.shapetree import GroupShapes, SlideShapes
 
 from .models import DocumentSection
 
+_SPACED_WORD = re.compile(r"(?<!\w)[^\W\d_](?: [^\W\d_]){3,}(?!\w)")
+
+
+def _join_letters(match: re.Match[str]) -> str:
+    letters = match.group().split()
+    # Keep a pronoun or article before a capitalized name or identifier.
+    word = "".join(letters)
+    if letters[0] in {"I", "a", "A"} and word[1:].istitle() and len(word) >= 5:
+        return word[0] + " " + word[1:]
+    return word
+
+
+def _pdf_text(page: pymupdf.Page) -> str:
+    text = page.get_text()
+    if not _SPACED_WORD.search(text):
+        return text
+
+    # Only suppress inferred spaces on affected lines. Other lines may rely
+    # on positioning alone to separate ordinary words.
+    flags = pymupdf.TEXTFLAGS_TEXT | pymupdf.TEXT_INHIBIT_SPACES
+    compact = page.get_text(flags=flags).splitlines()
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not _SPACED_WORD.search(line):
+            continue
+        if i < len(compact) and compact[i].replace(" ", "") == line.replace(" ", ""):
+            line = compact[i]
+        # Some PDFs encode the extra spaces literally. Keep wider word gaps.
+        lines[i] = _SPACED_WORD.sub(_join_letters, line)
+    return "\n".join(lines)
+
 
 def _pdf(path: Path) -> Iterator[tuple[str, str]]:
     with pymupdf.open(path) as document:
         for number, page in enumerate(document, 1):
-            yield f"Page {number}", page.get_text()
+            yield f"Page {number}", _pdf_text(page)
 
 
 def _shape_text(shapes: SlideShapes | GroupShapes) -> Iterator[str]:

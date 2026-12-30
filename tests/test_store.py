@@ -46,6 +46,31 @@ def test_cosine_ranking_and_filters(store: VectorStore) -> None:
     assert store.search(query) == []
 
 
+def test_hybrid_ranking(store: VectorStore) -> None:
+    texts = [
+        "Lecture notes: assorted examples and exceptional cases",
+        "Sıralama ve karşılaştırma işlemleri",
+        "Collections.sort(items) requires Comparable. Handle Exception here.",
+    ]
+    chunks = [
+        TextChunk("java.pdf", "pdf", f"Page {i + 1}", i, text)
+        for i, text in enumerate(texts)
+    ]
+    cosine = np.array([0.88, 0.85, 0.78])
+    vectors = np.column_stack((cosine, np.sqrt(1 - cosine**2)))
+    store.replace_file("java.pdf", "pdf", "hash", 1, chunks, vectors)
+    vector = np.array([1, 0])
+    assert store.search(vector, top_k=1)[0].text == texts[0]
+
+    query = "comparable SORT exception"
+    hits = store.search(vector, query_text=query)
+    assert [hit.text for hit in hits] == [texts[2], texts[0], texts[1]]
+    assert 1 >= hits[0].score > hits[1].score > hits[2].score
+    assert [hit.score for hit in hits[1:]] == pytest.approx([0.88, 0.85])
+    assert store.search(vector, query_text=query, top_k=1, min_score=0.89) == hits[:1]
+    assert store.search(vector, query_text="İŞLEMLERİ")[0].text == texts[1]
+
+
 def test_failed_replacement_rolls_back(store: VectorStore) -> None:
     original = TextChunk("a.txt", "txt", "Section 1", 0, "original")
     store.replace_file("a.txt", "txt", "old", 1, [original], np.array([[1, 0]]))

@@ -24,6 +24,47 @@ def test_pdf(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Alice cannot borrow more than a book. I agree.",
+        "if (a instanceof Comparable) { sort(a); }",
+    ],
+)
+def test_pdf_wide_character_spacing(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "tracked.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((40, 72), text, fontname="cour")
+        # Set the PDF character spacing operator without changing word spaces.
+        stream = page.get_contents()[0]
+        content = pdf.xref_stream(stream).replace(b"BT", b"BT 2.5 Tc")
+        pdf.update_stream(stream, content)
+        assert text not in page.get_text()
+        pdf.save(path)
+    assert extract_document(path) == [DocumentSection(text, "Page 1")]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("A l i c e   c a n n o t   b o r r o w   m o r e", "Alice cannot borrow more"),
+        ("C o m p a r a b l e<T>  s o r t(items);", "Comparable<T> sort(items);"),
+        ("I want a C o m p a r a b l e object", "I want a Comparable object"),
+        (
+            "I have a book and a pen. A B C 1 2 3 4",
+            "I have a book and a pen. A B C 1 2 3 4",
+        ),
+    ],
+)
+def test_pdf_literal_spacing(tmp_path: Path, raw: str, expected: str) -> None:
+    path = tmp_path / "literal.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((40, 72), raw)
+        pdf.save(path)
+    assert extract_document(path) == [DocumentSection(expected, "Page 1")]
+
+
 def test_pptx(tmp_path: Path) -> None:
     path = tmp_path / "slides.pptx"
     deck = Presentation()

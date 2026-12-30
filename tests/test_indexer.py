@@ -23,6 +23,16 @@ class FakeEmbedder:
         return np.stack([self.embed_query(text) for text in texts])
 
 
+def test_search_uses_query_terms(tmp_path: Path) -> None:
+    store = VectorStore(":memory:")
+    engine = SearchEngine(store, FakeEmbedder())
+    (tmp_path / "a.txt").write_text("General lecture notes")
+    (tmp_path / "b.txt").write_text("Implement Comparable")
+    engine.index_directory(tmp_path)
+    assert engine.search("cat Comparable", top_k=1)[0].text == "Implement Comparable"
+    store.close()
+
+
 def test_incremental_index(tmp_path: Path) -> None:
     store = VectorStore(tmp_path / ".notefind" / "index.db")
     embedder = FakeEmbedder()
