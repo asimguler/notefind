@@ -34,6 +34,14 @@ Offline = Annotated[
 ]
 
 
+@app.command("app")
+def desktop(db: Database, offline: Offline = False) -> None:
+    """Launch the desktop application."""
+    from .gui.app import launch
+
+    raise typer.Exit(launch(db, offline))
+
+
 @contextmanager
 def _open_store(db: Path) -> Iterator[VectorStore]:
     try:

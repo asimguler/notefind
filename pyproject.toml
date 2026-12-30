@@ -14,10 +14,12 @@ dependencies = [
     "numpy",
     "typer",
     "rich",
+    "PySide6",
 ]
 
 [project.scripts]
 notefind = "notefind.cli:app"
+notefind-gui = "notefind.gui.app:launch"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
