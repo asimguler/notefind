@@ -1,0 +1,93 @@
+import os
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pymupdf
+from docx import Document
+from docx.text.paragraph import Paragraph
+from pptx import Presentation
+from pptx.shapes.group import GroupShape
+from pptx.shapes.shapetree import GroupShapes, SlideShapes
+
+from .models import DocumentSection
+
+
+def _pdf(path: Path) -> Iterator[tuple[str, str]]:
+    with pymupdf.open(path) as document:
+        for number, page in enumerate(document, 1):
+            yield f"Page {number}", page.get_text()
+
+
+def _shape_text(shapes: SlideShapes | GroupShapes) -> Iterator[str]:
+    for shape in shapes:
+        if isinstance(shape, GroupShape):
+            yield from _shape_text(shape.shapes)
+        elif shape.has_text_frame:
+            yield shape.text
+        elif shape.has_table:
+            for row in shape.table.rows:
+                yield " ".join(cell.text for cell in row.cells)
+
+
+def _pptx(path: Path) -> Iterator[tuple[str, str]]:
+    for number, slide in enumerate(Presentation(path).slides, 1):
+        yield f"Slide {number}", "\n\n".join(_shape_text(slide.shapes))
+
+
+def _docx(path: Path) -> Iterator[tuple[str, str]]:
+    blocks = []
+    for block in Document(path).iter_inner_content():
+        if isinstance(block, Paragraph):
+            blocks.append(block.text)
+        else:
+            for row in block.rows:
+                blocks.append(" ".join(cell.text for cell in row.cells))
+    yield "Section 1", "\n\n".join(blocks)
+
+
+def _plain_text(path: Path) -> Iterator[tuple[str, str]]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = path.read_text(encoding="latin-1")
+    yield "Section 1", text
+
+
+_EXTRACTORS = {
+    ".pdf": _pdf,
+    ".pptx": _pptx,
+    ".docx": _docx,
+    ".md": _plain_text,
+    ".txt": _plain_text,
+}
+SUPPORTED_EXTENSIONS = frozenset(_EXTRACTORS)
+
+
+def extract_document(path: Path) -> list[DocumentSection]:
+    extractor = _EXTRACTORS.get(path.suffix.lower())
+    if extractor is None:
+        raise ValueError(f"Unsupported file extension: {path.suffix}")
+
+    sections = []
+    for location, raw in extractor(path):
+        paragraphs = re.split(r"\n\s*\n", raw.strip())
+        text = "\n\n".join(" ".join(p.split()) for p in paragraphs)
+        if text:
+            sections.append(DocumentSection(text, location))
+    return sections
+
+
+def discover_files(root: Path) -> list[Path]:
+    files = []
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = [
+            name
+            for name in dirs
+            if not name.startswith(".") and name not in {"node_modules", "__pycache__"}
+        ]
+        for name in names:
+            path = Path(directory) / name
+            if path.suffix.lower() in SUPPORTED_EXTENSIONS and path.is_file():
+                files.append(path)
+    return sorted(files)
