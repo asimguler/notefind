@@ -6,9 +6,11 @@ import numpy as np
 
 from .chunker import chunk_sections
 from .embedder import Embedder, LocalEmbedder
-from .extractors import discover_files, extract_document
+from .extractors import SUPPORTED_EXTENSIONS, discover_files, extract_document
 from .models import IndexStats, SearchResult
 from .store import VectorStore
+
+ProgressCallback = Callable[[int, int, Path], None]
 
 
 class SearchEngine:
@@ -19,16 +21,33 @@ class SearchEngine:
     def index_directory(
         self,
         root: Path,
-        progress: Callable[[int, int, Path], None] | None = None,
+        progress: ProgressCallback | None = None,
     ) -> IndexStats:
         root = root.resolve(strict=True)
         if not root.is_dir():
             raise NotADirectoryError(root)
 
-        paths = discover_files(root)
+        return self._index_paths(discover_files(root), progress, root)
+
+    def index_file(
+        self, path: Path, progress: ProgressCallback | None = None
+    ) -> IndexStats:
+        path = path.parent.resolve(strict=True) / path.name
+        if not path.is_file() or path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            raise ValueError(f"Unsupported file: {path}")
+        return self._index_paths([path], progress)
+
+    def _index_paths(
+        self,
+        paths: list[Path],
+        progress: ProgressCallback | None,
+        root: Path | None = None,
+    ) -> IndexStats:
         previous = self.store.file_hashes()
         stats = IndexStats()
         for current, path in enumerate(paths, 1):
+            if progress is not None:
+                progress(current, len(paths), path)
             source = str(path)
             with path.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -48,9 +67,9 @@ class SearchEngine:
                 )
                 stats.files_indexed += 1
                 stats.chunks_stored += len(chunks)
-            if progress is not None:
-                progress(current, len(paths), path)
 
+        if root is None:
+            return stats
         deleted = [
             name
             for name in previous
